@@ -1,7 +1,7 @@
 /* Vzory, které rostou — offline cache.
-   Při každém publikování zvyš číslo cache (vzory-v5 -> vzory-v6 ...),
+   Při každém publikování zvyš číslo cache (vzory-v6 -> vzory-v7 ...),
    jinak se nainstalované aplikaci nová verze nenabídne. */
-const CACHE = 'vzory-v5';
+const CACHE = 'vzory-v6';
 const ASSETS = ['./', 'index.html', 'manifest.webmanifest', 'icon.svg'];
 
 self.addEventListener('install', (event) => {
