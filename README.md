@@ -1,15 +1,86 @@
 # Vzory, které rostou
 
-Hravá webová aplikace pro děti kolem 6–7 let: opakující se vzory, sudá a lichá
-čísla, zrcadlová symetrie, schody z teček, Pascalova pyramida (obarvení sudých
-a lichých odhalí Sierpińského trojúhelník), rostoucí fraktální strom a finále
-**Mapa kouzel** — Mandelbrotova množina jako mapa všech Juliových květin,
-galerie fraktálů (Kochova vločka, Sierpińského koberec, dračí a Hilbertova
-křivka, Barnsleyho kapradina, Apolloniovy kruhy) a příběhy „Kde to žije?“.
+Hravá webová aplikace, která dítě kolem 6–7 let uvádí do světa vizualizovaných
+matematických vzorů: opakující se vzory, sudá a lichá čísla, symetrie,
+posloupnosti, Pascalův trojúhelník, fraktální strom a finále s Mandelbrotovou
+a Juliovou množinou. Cellphone-first
+(mobil na výšku je hlavní zařízení), klidný pastelový design, žádný časovač,
+žádné prohry — nejdřív předpověď, pak odhalení.
 
-- Hraje se nejlépe na mobilu na výšku, funguje i na tabletu a počítači.
-- Instrukce a vysvětlení jdou nechat přečíst nahlas (tlačítko 🔊, český hlas).
-- Jde nainstalovat jako aplikace (PWA) a pak běží i offline.
-- `index.html` je jeden samostatný soubor — funguje i stažený do zařízení.
+## Stanice
 
-Verze 2.0
+1. **Korálkový náhrdelník** — opakující se vzory ABAB / ABB / AAB, vlastní vzor
+2. **Páry a lichý kamarád** — sudá a lichá čísla jako párování ponožek
+3. **Zrcadlová zahrada** — osová symetrie, živé zrcadlení
+4. **Schody z teček** — posloupnosti +1 / +2, trojúhelníková a čtvercová čísla
+5. **Pascalova pyramida** — stavění cihliček; obarvení sudých a lichých
+   ve 32 řádcích odhalí Sierpińského trojúhelník
+6. **Rostoucí strom** — fraktální strom, hloubka a úhel větvení
+7. **Mapa kouzel (Nekonečná zahrada)** — finále plné verze:
+   - *Mapa kouzel*: Mandelbrotova množina jako mapa, Juliova jako kouzelná
+     květina; dítě táhne semínko po mapě a květina se živě přetváří
+     (uvnitř drží pohromadě, venku se rozpadne na prach), pinch/dvojťuk
+     zoom prakticky donekonečna (perturbační teorie, viz níže), celá
+     obrazovka pro mapu i květinu a řízená „Výprava do hloubky“ až
+     k zoomu 10¹⁷×
+   - *Galerie nekonečna*: Kochova vločka, Sierpińského koberec, dračí
+     křivka, Hilbertova křivka, Barnsleyho kapradina, Apolloniovy kruhy
+
+Každá stanice má příběh „Kde to žije?“ (ilustrovaná interaktivní scéna
+z praxe/přírody) a předčítání instrukcí nahlas (🔊).
+
+## Technologie
+
+- Plain **Svelte 5** (bez SvelteKitu) + **Vite** + **TypeScript**
+- DOM/SVG-first stanice, Canvas pro strom a část galerie, WebGL2 fragment
+  shader pro Mandelbrotovu/Juliovu množinu (zálohy WebGL1 a Canvas2D)
+- Hluboký zoom Mapy kouzel: perturbační teorie — referenční orbita středu
+  pohledu v BigInt fixed-point na CPU (`src/lib/bigfixed.ts`), pixely jako
+  malé odchylky δ v shaderu, rebasing proti glitchům. Zoom až 10³³×
+  (strop daný float32 δc; prakticky dřív narazí výkon/iterace).
+  Souřadnice hlubokých cílů výpravy počítá `tools/find-nucleus.mjs`
+- Systémové tlačítko Zpět (Android) přes History API (`src/lib/back.ts`):
+  zavře panel/formulář/galerii/pseudo-fullscreen, ze stanice vrátí na
+  mapu, na mapě aplikaci opustí
+- `vite-plugin-singlefile`: výsledný `dist/index.html` je jeden offline
+  soubor, funguje i z `file://`
+- PWA vrstva ručně jako v ostatních hrách: `public/sw.js`,
+  `manifest.webmanifest`, `icon.svg`, in-game instalace, update bar,
+  „☕ Kup mi kafe“ QR panel, nenápadný odkaz na zálohu
+- Postup dítěte v `localStorage`, jen jemné interakční zvuky (WebAudio)
+- Předčítání instrukcí nahlas (české TTS přes `speechSynthesis`, tlačítko 🔊
+  u každé instrukce; bez českého hlasu fonetický přepis jako v Čti a obleč)
+
+## Vývoj
+
+```bash
+npm install
+npm run dev      # vývojový server
+npm test         # Vitest — matematická logika a příprava textu pro TTS
+npm run check    # svelte-check (typy)
+npm run build    # dist/ + kopie do repo-upload/
+npm run verify   # headless ověření: screenshoty, kliky, offline, update, záloha, file://
+```
+
+Screenshoty z ověření se ukládají do `shots/`. Ladicí parametry pro přímý
+skok do stavu: `?station=pascal&rows=32&color=1`, `?station=strom&depth=8`,
+`?station=kouzla`, `?station=kouzla&tab=galerie&fractal=kapradina`,
+`?station=kouzla&gl=off` (Canvas záloha místo WebGL),
+`?station=kouzla&cx=…&cy=…&scale=1e-20` (hluboký pohled mapy; `jcx/jcy/jscale`
+pro květinu), `?fs=pseudo` (pseudo-fullscreen jako na iOS).
+Hluboký zoom ověřuje `node tools/verify-deep.mjs` (screenshoty 10⁹–10³¹×).
+
+## Publikování (GitHub Pages)
+
+Složka `repo-upload/` obsahuje hotové soubory (`index.html`, `sw.js`,
+`manifest.webmanifest`, `icon.svg`, `README.md`). Postup:
+
+1. Vytvořit prázdné veřejné repo na GitHubu (např. `Vzory-ktere-rostou`).
+2. Nahrát do něj obsah `repo-upload/`.
+3. V Settings → Pages zapnout publikování z větve `main`, kořen `/`.
+4. Otevřít adresu `https://<uzivatel>.github.io/<repo>/` a ověřit verzi
+   v patičce aplikace.
+
+**Při každé nové verzi** zvýšit číslo cache v `public/sw.js`
+(`vzory-v8` → `vzory-v9` …) a verzi v `src/App.svelte` (`VERSION`),
+jinak se nainstalované aplikaci update bar nenabídne.
