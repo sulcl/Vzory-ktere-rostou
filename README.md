@@ -25,15 +25,20 @@ a Juliovou množinou. Cellphone-first
      k zoomu 10¹⁷×
    - *Galerie nekonečna*: Kochova vločka, Sierpińského koberec, dračí
      křivka, Hilbertova křivka, Barnsleyho kapradina, Apolloniovy kruhy
-8. **Kouzelná dílna** (v2.8) — dítě si fraktál namíchá samo: řízené úkoly
+8. **Kouzelná dílna** (v2.8, lepivý živý náhled v2.9) — dítě si fraktál namíchá samo: řízené úkoly
    s predikcí (Lístková květina = Multibrot, Hořící loď, Zrcadlový
    trojúhelník = Tricorn, Tři rybníky = Newtonův fraktál pro z³ − 1),
    volná dílna s ingrediencemi (mocnina 2–5, zrcadlo, přeložení papíru),
-   číselná vrstva (předpis, semínko c, iterace), editor vlastního předpisu
-   pro zvědavé (bezpečný mini-jazyk, parser → AST → GLSL, žádné eval;
-   příklady Phoenix a Lambda), Moje galerie výtvorů (localStorage),
+   číselná vrstva (předpis, semínko c, iterace), živý editor vlastního
+   předpisu pro zvědavé (bezpečný mini-jazyk, parser → AST → GLSL, žádné
+   eval; příklady Phoenix a Lambda; čipová klávesnice stavebních kamenů,
+   předpis se použije sám, jakmile je platný), Moje galerie výtvorů
+   (localStorage),
    stažení PNG a sdílení receptu kódem i odkazem (`#dilna=…`).
-   Fullscreen a gesta sdílí s Mapou kouzel; zoom strop ~10⁵× (přímý
+   Při scrollování k ovládání se mapa i květina zmenší do lepivého
+   proužku „Živý náhled“ nahoře (ťuknutí vrátí k velkým oknům), takže
+   každá úprava je vidět okamžitě. Fullscreen a gesta sdílí s Mapou
+   kouzel; zoom strop ~10⁵× (přímý
    float shader — dílna zoomuje jako dalekohled, nekonečná zahrada
    hlubokého zoomu zůstává v Mapě kouzel)
 
@@ -93,5 +98,5 @@ Složka `repo-upload/` obsahuje hotové soubory (`index.html`, `sw.js`,
    v patičce aplikace.
 
 **Při každé nové verzi** zvýšit číslo cache v `public/sw.js`
-(`vzory-v11` → `vzory-v12` …) a verzi v `src/App.svelte` (`VERSION`),
+(`vzory-v12` → `vzory-v13` …) a verzi v `src/App.svelte` (`VERSION`),
 jinak se nainstalované aplikaci update bar nenabídne.
