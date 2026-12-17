@@ -25,7 +25,7 @@ a Juliovou množinou. Cellphone-first
      k zoomu 10¹⁷×
    - *Galerie nekonečna*: Kochova vločka, Sierpińského koberec, dračí
      křivka, Hilbertova křivka, Barnsleyho kapradina, Apolloniovy kruhy
-8. **Kouzelná dílna** (v2.8, lepivý živý náhled v2.9) — dítě si fraktál namíchá samo: řízené úkoly
+8. **Kouzelná dílna** (v2.8, lepivý živý náhled v2.9, hluboký zoom v2.10) — dítě si fraktál namíchá samo: řízené úkoly
    s predikcí (Lístková květina = Multibrot, Hořící loď, Zrcadlový
    trojúhelník = Tricorn, Tři rybníky = Newtonův fraktál pro z³ − 1),
    volná dílna s ingrediencemi (mocnina 2–5, zrcadlo, přeložení papíru),
@@ -38,9 +38,12 @@ a Juliovou množinou. Cellphone-first
    Při scrollování k ovládání se mapa i květina zmenší do lepivého
    proužku „Živý náhled“ nahoře (ťuknutí vrátí k velkým oknům), takže
    každá úprava je vidět okamžitě. Fullscreen a gesta sdílí s Mapou
-   kouzel; zoom strop ~10⁵× (přímý
-   float shader — dílna zoomuje jako dalekohled, nekonečná zahrada
-   hlubokého zoomu zůstává v Mapě kouzel)
+   kouzel a od v2.10 i hluboký zoom do ~10³³×: duální perturbační
+   teorie nad AST předpisu (každý podvýraz nese hodnotu na referenční
+   dráze + přesnou deltu pixelu; reference na CPU v BigInt
+   fixed-point) funguje pro ingredience, vlastní předpisy
+   (Phoenix, Lambda) i Newtonovy rybníky. Záložní renderery
+   (WebGL1/Canvas2D) mají strop ~10⁵×.
 
 Každá stanice má příběh „Kde to žije?“ (ilustrovaná interaktivní scéna
 z praxe/přírody) a předčítání instrukcí nahlas (🔊).
@@ -98,5 +101,5 @@ Složka `repo-upload/` obsahuje hotové soubory (`index.html`, `sw.js`,
    v patičce aplikace.
 
 **Při každé nové verzi** zvýšit číslo cache v `public/sw.js`
-(`vzory-v12` → `vzory-v13` …) a verzi v `src/App.svelte` (`VERSION`),
+(`vzory-v13` → `vzory-v14` …) a verzi v `src/App.svelte` (`VERSION`),
 jinak se nainstalované aplikaci update bar nenabídne.
