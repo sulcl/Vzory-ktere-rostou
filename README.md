@@ -82,5 +82,5 @@ Složka `repo-upload/` obsahuje hotové soubory (`index.html`, `sw.js`,
    v patičce aplikace.
 
 **Při každé nové verzi** zvýšit číslo cache v `public/sw.js`
-(`vzory-v8` → `vzory-v9` …) a verzi v `src/App.svelte` (`VERSION`),
+(`vzory-v10` → `vzory-v11` …) a verzi v `src/App.svelte` (`VERSION`),
 jinak se nainstalované aplikaci update bar nenabídne.
