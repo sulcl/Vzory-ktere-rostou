@@ -25,7 +25,7 @@ a Juliovou množinou. Cellphone-first
      k zoomu 10¹⁷×
    - *Galerie nekonečna*: Kochova vločka, Sierpińského koberec, dračí
      křivka, Hilbertova křivka, Barnsleyho kapradina, Apolloniovy kruhy
-8. **Kouzelná dílna** (v2.8, lepivý živý náhled v2.9, hluboký zoom v2.10) — dítě si fraktál namíchá samo: řízené úkoly
+8. **Kouzelná dílna** (v2.8, lepivý živý náhled v2.9, hluboký zoom v2.10, do 10⁶⁰× v2.13) — dítě si fraktál namíchá samo: řízené úkoly
    s predikcí (Lístková květina = Multibrot, Hořící loď, Zrcadlový
    trojúhelník = Tricorn, Tři rybníky = Newtonův fraktál pro z³ − 1),
    volná dílna s ingrediencemi (mocnina 2–5, zrcadlo, přeložení papíru),
@@ -38,12 +38,16 @@ a Juliovou množinou. Cellphone-first
    Při scrollování k ovládání se mapa i květina zmenší do lepivého
    proužku „Živý náhled“ nahoře (ťuknutí vrátí k velkým oknům), takže
    každá úprava je vidět okamžitě. Fullscreen a gesta sdílí s Mapou
-   kouzel a od v2.10 i hluboký zoom do ~10³³×: duální perturbační
-   teorie nad AST předpisu (každý podvýraz nese hodnotu na referenční
-   dráze + přesnou deltu pixelu; reference na CPU v BigInt
-   fixed-point) funguje pro ingredience, vlastní předpisy
-   (Phoenix, Lambda) i Newtonovy rybníky. Záložní renderery
-   (WebGL1/Canvas2D) mají strop ~10⁵×.
+   kouzel a od v2.10 i hluboký zoom (od v2.13 do 10⁶⁰×): duální
+   perturbační teorie nad AST předpisu (každý podvýraz nese hodnotu na
+   referenční dráze + přesnou deltu pixelu; delta přeškálovaná
+   exponentem, reference na CPU v BigInt fixed-point, jejíž přesnost
+   roste s hloubkou) funguje pro ingredience i vlastní předpisy
+   (Phoenix, Lambda). Newtonovy rybníky mají poctivý strop ~10¹²×
+   (rozhodnutí o rybníku zesiluje float32 zaokrouhlení reference).
+   Záložní renderery (WebGL1/Canvas2D) mají strop ~10⁵×. V hloubce se
+   obraz vykresluje progresivně (náhled → doostření, indikátor
+   „Počítám hlubinu…“).
 
 Každá stanice má příběh „Kde to žije?“ (ilustrovaná interaktivní scéna
 z praxe/přírody) a předčítání instrukcí nahlas (🔊).
@@ -54,9 +58,15 @@ z praxe/přírody) a předčítání instrukcí nahlas (🔊).
 - DOM/SVG-first stanice, Canvas pro strom a část galerie, WebGL2 fragment
   shader pro Mandelbrotovu/Juliovu množinu (zálohy WebGL1 a Canvas2D)
 - Hluboký zoom Mapy kouzel: perturbační teorie — referenční orbita středu
-  pohledu v BigInt fixed-point na CPU (`src/lib/bigfixed.ts`), pixely jako
-  malé odchylky δ v shaderu, rebasing proti glitchům. Zoom až 10³³×
-  (strop daný float32 δc; prakticky dřív narazí výkon/iterace).
+  pohledu v BigInt fixed-point na CPU (`src/lib/bigfixed.ts`, střed 640
+  bitů, přesnost orbity roste s hloubkou), pixely jako malé odchylky δ
+  v shaderu přeškálované exponentem (δ = δ̂ · 2^-E, per-pixel
+  renormalizace — žádná float32 subnormální čísla), rebasing proti
+  glitchům. Škálování δ přes exp2 s ochranou nuly (bitový trik
+  intBitsToFloat na Mali-G715 kreslil tmu — v2.11/v2.12 rollback,
+  diagnostika diag.html, oprava v2.13). Zoom až 10⁶⁰×; prakticky
+  dřív narazí výkon/iterace
+  (adaptivní strop 16 000, progresivní vykreslení v hloubce).
   Souřadnice hlubokých cílů výpravy počítá `tools/find-nucleus.mjs`
 - Systémové tlačítko Zpět (Android) přes History API (`src/lib/back.ts`):
   zavře panel/formulář/galerii/pseudo-fullscreen, ze stanice vrátí na
@@ -101,5 +111,5 @@ Složka `repo-upload/` obsahuje hotové soubory (`index.html`, `sw.js`,
    v patičce aplikace.
 
 **Při každé nové verzi** zvýšit číslo cache v `public/sw.js`
-(`vzory-v13` → `vzory-v14` …) a verzi v `src/App.svelte` (`VERSION`),
+(`vzory-v16` → `vzory-v17` …) a verzi v `src/App.svelte` (`VERSION`),
 jinak se nainstalované aplikaci update bar nenabídne.
