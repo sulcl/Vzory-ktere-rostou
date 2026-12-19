@@ -64,7 +64,10 @@ z praxe/přírody) a předčítání instrukcí nahlas (🔊).
   renormalizace — žádná float32 subnormální čísla), rebasing proti
   glitchům. Škálování δ přes exp2 s ochranou nuly (bitový trik
   intBitsToFloat na Mali-G715 kreslil tmu — v2.11/v2.12 rollback,
-  diagnostika diag.html, oprava v2.13). Zoom až 10⁶⁰×; prakticky
+  diagnostika diag.html, oprava v2.13). Od v2.14 dvě cesty: do zoomu
+  10³³× nepřeškálovaná δ (rychlejší, jako v2.10), hlouběji exp2
+  přeškálování — měření na Mali-G715 ukázalo přeškálovanou cestu
+  1,6–2× pomalejší. Zoom až 10⁶⁰×; prakticky
   dřív narazí výkon/iterace
   (adaptivní strop 16 000, progresivní vykreslení v hloubce).
   Souřadnice hlubokých cílů výpravy počítá `tools/find-nucleus.mjs`
