@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Diagnostika GPU v2 – Vzory</title>
+<title>Diagnostika GPU v3 – Vzory</title>
 <style>
   body{font-family:system-ui,sans-serif;background:#faf3e3;color:#3d2c29;margin:0;padding:16px;max-width:720px;margin-inline:auto}
   h1{font-size:1.4rem} p{line-height:1.45}
@@ -19,7 +19,7 @@
 </head>
 <body>
 <h1>🔍 Diagnostika GPU</h1>
-<p>Stránka otestuje, jestli oprava přes exp2 kreslí i v hloubce 10⁴⁰–10⁶⁰× (v2). Testy běží samy; pak klepni na „Zkopírovat souhrn“ a pošli ho Růžence.</p>
+<p>Stránka otestuje exp2 opravu v hloubce a změří výkon v2.10 vs v2.13 ve velkém rozlišení (v3). Testy běží samy; pak klepni na „Zkopírovat souhrn“ a pošli ho Růžence.</p>
 <button id="copy">📋 Zkopírovat souhrn</button>
 <button id="run">▶ Spustit znovu</button>
 <div id="tiles"></div>
@@ -583,6 +583,136 @@ void main() {
   return rec;
 }
 
+
+// ===== v3: měření výkonu v2.10 (nepřeškálovaná) vs v2.13 (exp2) =====
+// Nepřeškálovaná varianta duálního shaderu dílny: stejný kód, δ přímo float.
+const FRAG_DILNA_Z3_A = FRAG_DILNA_Z3
+  .replace('cmul(a.xy, b.zw) + cmul(a.zw, b.xy) + ldexp2(cmul(a.zw, b.zw), -gExp)',
+           'cmul(a.xy, b.zw) + cmul(a.zw, b.xy) + cmul(a.zw, b.zw)')
+  .replace('bool deltaBig(vec2 dHat, int e) { return dot(dHat, dHat) > ldexpF(1e-8, 2 * e); }',
+           'bool deltaBig(vec2 dHat, int e) { return dot(dHat, dHat) > 1e-8; }')
+  .replace(/bool magLessThanDelta\(float mag2, vec2 dHat, int e\) \{[\s\S]*?\n\}/,
+           'bool magLessThanDelta(float mag2, vec2 dHat, int e) { return mag2 < dot(dHat, dHat); }')
+  .replace(/void renormalize\(inout vec2 d, inout vec2 dp, inout int e, int eMax\) \{[\s\S]*?\n\}\nvec4 refAt/,
+           'void renormalize(inout vec2 d, inout vec2 dp, inout int e, int eMax) {}\nvec4 refAt')
+  .replace('vec2 cPixel = uCRef + ldexp2(pixelHat, -uExp);', 'vec2 cPixel = uCRef + pixelHat;')
+  .replace('z = Z + ldexp2(d, -e);', 'z = Z + d;')
+  .replace('zp = Zp + ldexp2(dp, -e);', 'zp = Zp + dp;')
+  .replace(/e = m > 0\.0 \? clamp\(int\(floor\(-log2\(m\)\)\), -64, uExp\) : uExp;\s*d = ldexp2\(a, e\); dp = ldexp2\(zp, e\);/,
+           'd = a; dp = zp;')
+  .replace('vec4 dcD = vec4(uCRef, ldexp2(dcHat0, e - uExp));', 'vec4 dcD = vec4(uCRef, dcHat0);')
+  .replace('vec2 zn = outD.xy + ldexp2(d, -e);', 'vec2 zn = outD.xy + d;')
+  .replace(/e = m > 0\.0 \? clamp\(int\(floor\(-log2\(m\)\)\), -64, uExp\) : uExp;\s*dp = ldexp2\(z, e\); d = ldexp2\(a, e\);/,
+           'dp = z; d = a;');
+
+const iterForZoom = zoom => {
+  const d = Math.log10(Math.max(1, zoom));
+  return Math.min(16000, Math.round(d <= 4 ? 120 + 90 * d : 480 + 800 * (d - 4)));
+};
+function perfView(center, mode, scale, w, h, vec4) {
+  const maxIter = iterForZoom(1.15 / scale);
+  return {
+    orbit: orbitBigInt(center[0], center[1], mode, null, maxIter),
+    vec4: !!vec4, scale, maxIter, w, h,
+    refRe: parseFloat(center[0]), refIm: parseFloat(center[1]),
+  };
+}
+function setViewUniforms(gl, prog, view, RW, RH, len) {
+  if (!prog._locs) {
+    prog._locs = {};
+    for (const n of ['uRef','uRefLen','uOffset','uOffsetHat','uScale','uScaleHat','uExp',
+      'uAspect','uResolution','uMaxIter','uMode','uSeed','uRefPoint','uCRef','uZ0',
+      'uRebase','uAnalytic','uColorFreq']) prog._locs[n] = gl.getUniformLocation(prog, n);
+  }
+  const L = prog._locs;
+  const set = (name, fn) => { if (L[name]) fn(L[name]); };
+  set('uRef', l => gl.uniform1i(l, 0));
+  set('uRefLen', l => gl.uniform1i(l, len));
+  set('uOffset', l => gl.uniform2f(l, 0, 0));
+  set('uOffsetHat', l => gl.uniform2f(l, 0, 0));
+  set('uScale', l => gl.uniform1f(l, view.scale));
+  set('uScaleHat', l => gl.uniform1f(l, view.scale * Math.pow(2, view.exp)));
+  set('uExp', l => gl.uniform1i(l, view.exp));
+  set('uAspect', l => gl.uniform1f(l, RW / RH));
+  set('uResolution', l => gl.uniform2f(l, RW, RH));
+  set('uMaxIter', l => gl.uniform1i(l, view.maxIter));
+  set('uMode', l => gl.uniform1i(l, 0));
+  set('uSeed', l => gl.uniform2f(l, -0.123, 0.745));
+  set('uRefPoint', l => gl.uniform2f(l, view.refRe, view.refIm));
+  set('uCRef', l => gl.uniform2f(l, view.refRe, view.refIm));
+  set('uZ0', l => gl.uniform2f(l, 0, 0));
+  set('uRebase', l => gl.uniform1i(l, 1));
+  set('uAnalytic', l => gl.uniform1i(l, 0));
+  set('uColorFreq', l => gl.uniform1f(l, 0.04));
+}
+// Obě varianty prokládaně (zahřátí + 5 kol a/c), ať tepelné omezení
+// nezkreslí druhou variantu. Čas = kreslení + gl.finish + readPixels 1px.
+async function runPerfPair(baseTitle, fragA, fragC, view) {
+  if (ONLY && ONLY !== 'perf' && !baseTitle.startsWith(ONLY)) {
+    for (const tag of ['a) v2.10 nepřeškálovaná', 'c) v2.13 exp2 přeškálovaná'])
+      results.push({ title: baseTitle + ' — ' + tag, draws: false, variance: 0, darkPct: 0,
+                     compile: '-', link: '-', log: '', note: 'přeskočeno' });
+    return;
+  }
+  const gl = getGL();
+  // Softwarové vykreslování (headless ověření) by ve velkém trvalo minuty;
+  // na skutečné GPU se měří plné rozlišení.
+  const dbg = gl && gl.getExtension('WEBGL_debug_renderer_info');
+  const renderer = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) : '';
+  const software = /swiftshader|llvmpipe|software/i.test(renderer);
+  const RW = software ? Math.round(view.w / 8) : view.w;
+  const RH = software ? Math.round(view.h / 8) : view.h;
+  sharedCanvas.width = RW; sharedCanvas.height = RH;
+  const { tex, len } = uploadOrbit(gl, view.orbit, view.vec4);
+  setupQuad(gl);
+  const variants = [
+    { tag: 'a) v2.10 nepřeškálovaná', frag: fragA, exp: 0, times: [] },
+    { tag: 'c) v2.13 exp2 přeškálovaná', frag: fragC, exp: deltaExp(view.scale), times: [] },
+  ];
+  for (const v of variants) {
+    v.div = makeTile(baseTitle + ' — ' + v.tag);
+    v.rec = { title: baseTitle + ' — ' + v.tag, draws: false, variance: 0, darkPct: 100,
+              compile: '?', link: '?', log: '' };
+    v.prog = buildProgram(gl, v.frag, v.rec);
+  }
+  const drawOnce = v => {
+    gl.useProgram(v.prog);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex);
+    setViewUniforms(gl, v.prog, { ...view, exp: v.exp }, RW, RH, len);
+    gl.viewport(0, 0, RW, RH);
+    const t0 = performance.now();
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.finish();
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    return performance.now() - t0;
+  };
+  for (const v of variants) if (v.prog) drawOnce(v); // zahřátí, nepočítá se
+  for (let round = 0; round < 5; round++) {
+    for (const v of variants) if (v.prog) v.times.push(drawOnce(v));
+    await tick(); updateSummary();
+  }
+  for (const v of variants) {
+    if (v.prog) {
+      drawOnce(v);
+      Object.assign(v.rec, verdictOf(gl, RW, RH));
+      copyToTile(v.div);
+      const sorted = [...v.times].sort((x, y) => x - y);
+      const median = sorted[Math.floor(sorted.length / 2)];
+      const min = sorted[0];
+      v.rec.note = RW + '×' + RH + (software ? ' (softwarové vykreslování, zmenšeno)' : '') +
+        ', iter ' + view.maxIter + ', medián ' + median.toFixed(1) + ' ms, min ' +
+        min.toFixed(1) + ' ms, ~' + (1000 / median >= 10 ? Math.round(1000 / median) : (1000 / median).toFixed(1)) + ' fps (5 běhů prokládaně)';
+    }
+    finish(v.div, v.rec);
+    results.push(v.rec);
+  }
+  updateSummary();
+}
+const DEEP_CENTER = ['-0.743644172012963286344336173434472477820940969',
+                     '0.131825397395032698500100439869882389504460918'];
+const DEEP_BOUNDARY = ['-0.743643948933382800485255776687348965315623063',
+                       '0.131824893902621910034321033033881468944081692'];
+
 const tick = () => new Promise(r => setTimeout(r, 30));
 const ONLY = new URLSearchParams(location.search).get('only');
 async function runAll() {
@@ -701,6 +831,20 @@ void main() {
   results.push(runTexel('k4) texelFetch RGBA32F 1024×64', 1024, 64));
   await tick(); updateSummary();
   results.push(runTexel('k5) texelFetch RGBA32F 256×64', 256, 64));
+  // v3: výkon ve velkém (l–q)
+  await tick(); updateSummary();
+  await runPerfPair('l) Výkon domov (měřítko 1,15)', FRAG_A, FRAG_C,
+    perfView(['-0.65', '0'], 'mandel', 1.15, 1080, 1440));
+  await runPerfPair('m) Výkon zoom 10⁶× (měřítko 1e-6)', FRAG_A, FRAG_C,
+    perfView(DEEP_CENTER, 'mandel', 1e-6, 1080, 1440));
+  await runPerfPair('n) Výkon zoom 10²⁰× (měřítko 1e-20)', FRAG_A, FRAG_C,
+    perfView(ANT40, 'mandel', 1e-20, 720, 960));
+  await runPerfPair('o) Výkon zoom 10³³× (měřítko 1e-33)', FRAG_A, FRAG_C,
+    perfView(ANT60, 'mandel', 1e-33, 720, 960));
+  await runPerfPair('p) Výkon dílna z³ domov', FRAG_DILNA_Z3_A, FRAG_DILNA_Z3,
+    perfView(['0', '0'], 'z3', 1.2, 1080, 1440, true));
+  await runPerfPair('q) Výkon dílna z³ zoom 10²⁰× (měřítko 1e-20)', FRAG_DILNA_Z3_A, FRAG_DILNA_Z3,
+    perfView(Z3_40, 'z3', 1e-20, 720, 960, true));
   updateSummary();
   setTimeout(updateSummary, 700);
 }
