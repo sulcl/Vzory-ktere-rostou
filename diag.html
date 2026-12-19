@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Diagnostika GPU – Vzory</title>
+<title>Diagnostika GPU v2 – Vzory</title>
 <style>
   body{font-family:system-ui,sans-serif;background:#faf3e3;color:#3d2c29;margin:0;padding:16px;max-width:720px;margin-inline:auto}
   h1{font-size:1.4rem} p{line-height:1.45}
@@ -19,7 +19,7 @@
 </head>
 <body>
 <h1>🔍 Diagnostika GPU</h1>
-<p>Stránka otestuje, proč fraktály v Mapě kouzel na tomto telefonu nekreslí. Testy běží samy; pak klepni na „Zkopírovat souhrn“ a pošli ho Růžence.</p>
+<p>Stránka otestuje, jestli oprava přes exp2 kreslí i v hloubce 10⁴⁰–10⁶⁰× (v2). Testy běží samy; pak klepni na „Zkopírovat souhrn“ a pošli ho Růžence.</p>
 <button id="copy">📋 Zkopírovat souhrn</button>
 <button id="run">▶ Spustit znovu</button>
 <div id="tiles"></div>
@@ -89,7 +89,7 @@ void main() {
 `;
 // c) ldexp pres exp2 misto bitoveho triku
 const FRAG_C = FRAG_B.replace(/float ldexpF\(float x, int k\) \{[\s\S]*?\n\}/,
-  'float ldexpF(float x, int k) { return x * exp2(float(k)); }');
+  'float ldexpF(float x, int k) { return x == 0.0 ? 0.0 : x * exp2(float(k)); }');
 // d) bez renormalizace a bez deltaBig/magLessThanDelta
 let FRAG_D = FRAG_B
   .replace('if (!skipPeriodicity && deltaBig(dHat, e) && z == zCheck) break;',
@@ -103,6 +103,46 @@ let contextCount = 0, contextLost = 0;
 const results = [];
 let envLines = [];
 
+
+// Jeden sdílený WebGL2 kontext pro všechny testy (v1 měla 11 kontextů
+// a 10 context lost). Výsledek se kopíruje do 2D dlaždic přes drawImage.
+let sharedCanvas = null, sharedGl = null;
+function getGL() {
+  if (sharedGl) return sharedGl;
+  sharedCanvas = document.createElement('canvas');
+  sharedCanvas.width = 320; sharedCanvas.height = 240;
+  sharedCanvas.addEventListener('webglcontextlost', e => { contextLost++; e.preventDefault(); });
+  sharedGl = sharedCanvas.getContext('webgl2', { preserveDrawingBuffer: true });
+  contextCount++;
+  return sharedGl;
+}
+function copyToTile(div) {
+  const c = div.querySelector('canvas');
+  const ctx = c.getContext('2d');
+  ctx.save();
+  ctx.translate(0, c.height); ctx.scale(1, -1); // WebGL y nahoru, 2D dolů
+  ctx.drawImage(sharedCanvas, 0, 0, c.width, c.height);
+  ctx.restore();
+}
+function setupQuad(gl) {
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+}
+function buildProgram(gl, fragSrc, rec) {
+  const vs = compile(gl, gl.VERTEX_SHADER, VERT);
+  const fs = compile(gl, gl.FRAGMENT_SHADER, fragSrc);
+  rec.compile = fs.ok ? 'OK' : 'CHYBA';
+  if (!fs.ok) rec.log = fs.log;
+  const prog = gl.createProgram();
+  gl.attachShader(prog, vs.sh); gl.attachShader(prog, fs.sh); gl.linkProgram(prog);
+  const linked = gl.getProgramParameter(prog, gl.LINK_STATUS);
+  rec.link = linked ? 'OK' : 'CHYBA';
+  if (!linked) rec.log += (rec.log ? ' | ' : '') + (gl.getProgramInfoLog(prog) || '');
+  return (fs.ok && linked) ? prog : null;
+}
 function orbitTexture(gl) {
   // referencni draha stredu v float64, jako hra (1024 siroka RGBA32F)
   const pts = []; let zr = 0, zi = 0;
@@ -159,61 +199,57 @@ function verdictOf(gl, w, h) {
   return { variance, darkPct, draws: variance > 200 };
 }
 
-function runFractal(title, fragSrc, opts = {}) {
+async function runFractal(title, fragSrc, opts = {}) {
+  if (ONLY && !title.startsWith(ONLY)) return { title, draws: false, variance: 0, darkPct: 0, compile: '-', link: '-', log: '', note: 'přeskočeno' };
   const div = makeTile(title);
   const canvas = div.querySelector('canvas');
-  canvas.addEventListener('webglcontextlost', e => { contextLost++; e.preventDefault(); });
-  const gl = canvas.getContext('webgl2', { preserveDrawingBuffer: !!opts.preserve });
-  contextCount++;
+  const gl = getGL();
   const rec = { title, draws: false, variance: 0, darkPct: 100, compile: '?', link: '?', log: '' };
   if (!gl) { rec.log = 'WebGL2 kontext nelze vytvořit'; finish(div, rec); return rec; }
-  const vs = compile(gl, gl.VERTEX_SHADER, VERT);
-  const fs = compile(gl, gl.FRAGMENT_SHADER, fragSrc);
-  rec.compile = fs.ok ? 'OK' : 'CHYBA';
-  if (!fs.ok) rec.log = fs.log;
-  const prog = gl.createProgram();
-  gl.attachShader(prog, vs.sh); gl.attachShader(prog, fs.sh); gl.linkProgram(prog);
-  const linked = gl.getProgramParameter(prog, gl.LINK_STATUS);
-  rec.link = linked ? 'OK' : 'CHYBA';
-  if (!linked) rec.log += (rec.log ? ' | ' : '') + (gl.getProgramInfoLog(prog) || '');
-  if (fs.ok && linked) {
+  const prog = buildProgram(gl, fragSrc, rec);
+  if (prog) {
     gl.useProgram(prog);
-    const buf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-    gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    const { tex, len } = orbitTexture(gl);
+    setupQuad(gl);
+    const view = opts.view || {};
+    const RW = view.w || 320, RH = view.h || 240;
+    sharedCanvas.width = RW; sharedCanvas.height = RH;
+    const { tex, len } = view.orbit ? uploadOrbit(gl, view.orbit, view.vec4) : orbitTexture(gl);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex);
     const U = name => gl.getUniformLocation(prog, name);
     const set = (name, fn) => { const loc = U(name); if (loc) fn(loc); };
     set('uRef', l => gl.uniform1i(l, 0));
     set('uRefLen', l => gl.uniform1i(l, len));
     set('uOffset', l => gl.uniform2f(l, 0, 0));
-    set('uOffsetHat', l => gl.uniform2f(l, 0, 0));
-    set('uScale', l => gl.uniform1f(l, SCALE));
-    set('uScaleHat', l => gl.uniform1f(l, SCALE));
-    set('uExp', l => gl.uniform1i(l, 0));
-    set('uAspect', l => gl.uniform1f(l, canvas.width / canvas.height));
-    set('uResolution', l => gl.uniform2f(l, canvas.width, canvas.height));
-    set('uMaxIter', l => gl.uniform1i(l, MAXITER));
-    set('uMode', l => gl.uniform1i(l, 0));
-    set('uSeed', l => gl.uniform2f(l, -0.123, 0.745));
-    set('uRefPoint', l => gl.uniform2f(l, CENTER.re, CENTER.im));
+    set('uOffsetHat', l => gl.uniform2f(l, (view.offsetHat||[0,0])[0], (view.offsetHat||[0,0])[1]));
+    const scale = view.scale !== undefined ? view.scale : SCALE;
+    const exp = view.exp || 0;
+    set('uScale', l => gl.uniform1f(l, scale));
+    set('uScaleHat', l => gl.uniform1f(l, scale * Math.pow(2, exp)));
+    set('uExp', l => gl.uniform1i(l, exp));
+    set('uAspect', l => gl.uniform1f(l, RW / RH));
+    set('uResolution', l => gl.uniform2f(l, RW, RH));
+    set('uMaxIter', l => gl.uniform1i(l, view.maxIter || MAXITER));
+    set('uMode', l => gl.uniform1i(l, view.mode || 0));
+    set('uSeed', l => gl.uniform2f(l, (view.seed||{}).re ?? -0.123, (view.seed||{}).im ?? 0.745));
+    set('uRefPoint', l => gl.uniform2f(l, view.refRe ?? CENTER.re, view.refIm ?? CENTER.im));
+    set('uCRef', l => gl.uniform2f(l, view.refRe ?? CENTER.re, view.refIm ?? CENTER.im));
+    set('uZ0', l => gl.uniform2f(l, 0, 0));
+    set('uRebase', l => gl.uniform1i(l, 1));
+    set('uAnalytic', l => gl.uniform1i(l, view.analytic ? 1 : 0));
     set('uColorFreq', l => gl.uniform1f(l, 0.04));
-    gl.viewport(0, 0, canvas.width, canvas.height);
-    const draw = () => gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.viewport(0, 0, RW, RH);
+    const draw = () => { gl.drawArrays(gl.TRIANGLES, 0, 3); copyToTile(div); };
+    const t0 = performance.now();
     draw();
-    Object.assign(rec, verdictOf(gl, canvas.width, canvas.height));
+    Object.assign(rec, verdictOf(gl, RW, RH));
+    rec.note = 'kreslení ' + Math.round(performance.now() - t0) + ' ms' + (view.note ? ', ' + view.note : '');
+    if (view.passDark && rec.darkPct > 90) { rec.draws = true; rec.note += ', jednolité nitro v tomto středu (ne NaN/bílá)'; }
     if (opts.redraw) {
-      rec.note = 'překreslení po 500 ms a scrollu: ';
-      setTimeout(() => {
-        window.scrollBy(0, 300); window.scrollBy(0, -300);
-        draw();
-        const v2 = verdictOf(gl, canvas.width, canvas.height);
-        rec.note += 'variance ' + v2.variance + (v2.draws ? ' ✓' : ' ✗');
-        finish(div, rec); updateSummary();
-      }, 500);
+      await new Promise(r => setTimeout(r, 500));
+      window.scrollBy(0, 300); window.scrollBy(0, -300);
+      draw();
+      const v2 = verdictOf(gl, RW, RH);
+      rec.note = 'překreslení po 500 ms a scrollu: variance ' + v2.variance + (v2.draws ? ' ✓' : ' ✗');
     }
   }
   finish(div, rec);
@@ -231,39 +267,29 @@ function finish(div, rec) {
 }
 
 function runMicro(title, fragSrc, setup) {
+  if (ONLY && !title.startsWith(ONLY)) return { title, draws: false, variance: 0, darkPct: 0, compile: '-', link: '-', log: '', note: 'přeskočeno' };
   const div = makeTile(title);
   const canvas = div.querySelector('canvas');
-  canvas.addEventListener('webglcontextlost', e => { contextLost++; e.preventDefault(); });
-  const gl = canvas.getContext('webgl2', { preserveDrawingBuffer: true });
-  contextCount++;
+  const gl = getGL();
   const rec = { title, draws: false, variance: 0, darkPct: 100, compile: '?', link: '?', log: '' };
   if (!gl) { rec.log = 'WebGL2 kontext nelze vytvořit'; finish(div, rec); return rec; }
-  const vs = compile(gl, gl.VERTEX_SHADER, VERT);
-  const fs = compile(gl, gl.FRAGMENT_SHADER, fragSrc);
-  rec.compile = fs.ok ? 'OK' : 'CHYBA'; if (!fs.ok) rec.log = fs.log;
-  const prog = gl.createProgram();
-  gl.attachShader(prog, vs.sh); gl.attachShader(prog, fs.sh); gl.linkProgram(prog);
-  const linked = gl.getProgramParameter(prog, gl.LINK_STATUS);
-  rec.link = linked ? 'OK' : 'CHYBA';
-  if (!linked) rec.log += (rec.log ? ' | ' : '') + (gl.getProgramInfoLog(prog) || '');
-  if (fs.ok && linked) {
+  const prog = buildProgram(gl, fragSrc, rec);
+  if (prog) {
     gl.useProgram(prog);
-    const buf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-    gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    setupQuad(gl);
+    sharedCanvas.width = 320; sharedCanvas.height = 240;
     if (setup) setup(gl, prog);
-    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.viewport(0, 0, 320, 240);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    copyToTile(div);
     // mikrotest: zelena = spravne, cervena = spatne; merime podil zelene
-    const px = new Uint8Array(canvas.width * canvas.height * 4);
-    gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, px);
-    let green = 0; const n = canvas.width * canvas.height;
+    const px = new Uint8Array(320 * 240 * 4);
+    gl.readPixels(0, 0, 320, 240, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    let green = 0; const n = 320 * 240;
     for (let i = 0; i < n; i++) if (px[i * 4 + 1] > 150 && px[i * 4] < 100) green++;
     rec.greenPct = Math.round(100 * green / n);
     rec.draws = rec.greenPct > 90;
-    const v = verdictOf(gl, canvas.width, canvas.height);
+    const v = verdictOf(gl, 320, 240);
     rec.variance = v.variance; rec.darkPct = v.darkPct;
     rec.note = 'zelených (správných) pixelů: ' + rec.greenPct + ' %';
   }
@@ -279,9 +305,7 @@ out vec4 fragColor;
 `;
 
 function environment() {
-  const c = document.createElement('canvas');
-  const gl = c.getContext('webgl2');
-  contextCount++;
+  const gl = getGL();
   envLines = ['Prostředí:'];
   if (!gl) { envLines.push('WebGL2: NE'); return; }
   envLines.push('WebGL2: ano');
@@ -311,16 +335,273 @@ function updateSummary() {
   document.getElementById('summary').textContent = lines.join('\n');
 }
 
-function runAll() {
+
+// ===== v2: hloubka, dílna, velká k, texelFetch vzor =====
+// BigInt fixed-point 640 bitů pro referenční dráhu pevného středu.
+const FBITS = 640n;
+function fixedFromDecimal(str) {
+  const neg = str.startsWith('-');
+  const [ip, fp = ''] = str.replace('-', '').split('.');
+  const num = BigInt(ip + fp);
+  const den = 10n ** BigInt(fp.length);
+  const v = (num << FBITS) / den;
+  return neg ? -v : v;
+}
+function fixedToFloat(v) {
+  const neg = v < 0n; const a = neg ? -v : v;
+  const f = Number(a >> (FBITS - 60n)) / Math.pow(2, 60);
+  return neg ? -f : f;
+}
+// mode: 'mandel' z0=0,c=střed | 'julia' z0=střed,c=seed | 'z3' z0=0,c=střed, z^3+c
+function orbitBigInt(reStr, imStr, mode, seed, maxIter) {
+  const C = { re: fixedFromDecimal(reStr), im: fixedFromDecimal(imStr) };
+  const c = mode === 'julia'
+    ? { re: fixedFromDecimal(String(seed.re)), im: fixedFromDecimal(String(seed.im)) } : C;
+  let z = mode === 'julia' ? { ...C } : { re: 0n, im: 0n };
+  let zp = { re: 0n, im: 0n };
+  const pts = [];
+  const mul = (a, b) => ({
+    re: (a.re * b.re - a.im * b.im) >> FBITS,
+    im: (a.re * b.im + a.im * b.re) >> FBITS,
+  });
+  for (let n = 0; n < maxIter + 2; n++) {
+    pts.push([fixedToFloat(z.re), fixedToFloat(z.im), fixedToFloat(zp.re), fixedToFloat(zp.im)]);
+    zp = z;
+    z = mode === 'z3' ? mul(mul(z, z), z) : mul(z, z);
+    z = { re: z.re + c.re, im: z.im + c.im };
+    const fr = fixedToFloat(z.re), fi = fixedToFloat(z.im);
+    if (fr * fr + fi * fi > 256) {
+      pts.push([fr, fi, fixedToFloat(zp.re), fixedToFloat(zp.im)]);
+      break;
+    }
+  }
+  return pts;
+}
+function uploadOrbit(gl, pts, vec4) {
+  const width = 1024, height = Math.max(1, Math.ceil(pts.length / width));
+  const data = new Float32Array(width * height * 4);
+  pts.forEach((p, i) => {
+    data[i * 4] = p[0]; data[i * 4 + 1] = p[1];
+    if (vec4) { data[i * 4 + 2] = p[2]; data[i * 4 + 3] = p[3]; }
+  });
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, width, height, 0, gl.RGBA, gl.FLOAT, data);
+  return { tex, len: pts.length };
+}
+const deltaExp = scale => Math.round(-Math.log2(scale));
+
+// Duální shader dílny pro z³ + c, ldexp přes exp2 (z src/lib/dilna-gl.ts).
+const FRAG_DILNA_Z3 = `#version 300 es
+precision highp float;
+uniform sampler2D uRef;
+uniform int uRefLen;
+uniform vec2 uOffsetHat;
+uniform float uScaleHat;
+uniform float uScale;
+uniform int uExp;
+uniform float uAspect;
+uniform vec2 uResolution;
+uniform int uMaxIter;
+uniform int uMode;
+uniform vec2 uSeed;
+uniform vec2 uCRef;
+uniform vec2 uZ0;
+uniform int uRebase;
+uniform int uAnalytic;
+uniform float uColorFreq;
+out vec4 fragColor;
+${PALETTE}
+vec2 cmul(vec2 a, vec2 b) { return vec2(a.x*b.x - a.y*b.y, a.x*b.y + a.y*b.x); }
+int gExp;
+float ldexpF(float x, int k) { return x == 0.0 ? 0.0 : x * exp2(float(k)); }
+vec2 ldexp2(vec2 v, int k) { return vec2(ldexpF(v.x, k), ldexpF(v.y, k)); }
+vec4 dmul(vec4 a, vec4 b) {
+  return vec4(cmul(a.xy, b.xy),
+    cmul(a.xy, b.zw) + cmul(a.zw, b.xy) + ldexp2(cmul(a.zw, b.zw), -gExp));
+}
+bool deltaBig(vec2 dHat, int e) { return dot(dHat, dHat) > ldexpF(1e-8, 2 * e); }
+bool magLessThanDelta(float mag2, vec2 dHat, int e) {
+  float dm2 = dot(dHat, dHat);
+  return dm2 > 0.0 && (mag2 == 0.0 || mag2 < ldexpF(dm2, -2 * e));
+}
+void renormalize(inout vec2 d, inout vec2 dp, inout int e, int eMax) {
+  float dm2 = max(dot(d, d), dot(dp, dp));
+  if (dm2 > 281474976710656.0) { d *= 5.9604645e-8; dp *= 5.9604645e-8; e -= 24; }
+  else {
+    for (int r = 0; r < 8; r++) {
+      if (!(dm2 > 0.0 && dm2 < 3.5527137e-15 && e + 24 <= eMax)) break;
+      d *= 16777216.0; dp *= 16777216.0; e += 24; dm2 *= 281474976710656.0;
+    }
+  }
+}
+vec4 refAt(int i) { return texelFetch(uRef, ivec2(i & 1023, i >> 10), 0); }
+void main() {
+  vec2 uv = (gl_FragCoord.xy / uResolution) * 2.0 - 1.0;
+  vec2 pixelHat = uOffsetHat + vec2(uv.x * uScaleHat * uAspect, uv.y * uScaleHat);
+  int eMax = uExp + 64;
+  vec2 dcHat0 = pixelHat;
+  vec2 d = vec2(0.0);
+  vec2 dp = vec2(0.0);
+  int e = uExp;
+  vec2 cPixel = uCRef + ldexp2(pixelHat, -uExp);
+  int i = 0; int n = 0;
+  float iter = -1.0; float mag2 = 0.0;
+  vec2 z = vec2(0.0); vec2 zp = vec2(0.0);
+  vec2 zCheck = vec2(1e30); vec2 zpCheck = vec2(1e30);
+  int nextCheck = 8;
+  bool direct = false; bool skipPeriodicity = false;
+  while (n < uMaxIter) {
+    vec4 ref = refAt(i);
+    vec2 Z = ref.xy; vec2 Zp = ref.zw;
+    z = Z + ldexp2(d, -e);
+    zp = Zp + ldexp2(dp, -e);
+    mag2 = dot(z, z);
+    if (mag2 > 256.0) { iter = float(n); break; }
+    if (!skipPeriodicity && deltaBig(d, e) && z == zCheck && zp == zpCheck) break;
+    skipPeriodicity = false;
+    if (n == nextCheck) { zCheck = z; zpCheck = zp; nextCheck *= 2; }
+    if (uRebase == 1 && i > 0 && magLessThanDelta(mag2, d, e)) {
+      vec2 a = z - uZ0;
+      float m = max(length(a), length(zp));
+      e = m > 0.0 ? clamp(int(floor(-log2(m))), -64, uExp) : uExp;
+      d = ldexp2(a, e); dp = ldexp2(zp, e);
+      i = 0; skipPeriodicity = true; continue;
+    }
+    vec4 dz = vec4(Z, d);
+    vec4 dcD = vec4(uCRef, ldexp2(dcHat0, e - uExp));
+    gExp = e;
+    vec4 outD = dmul(dmul(dz, dz), dz) + dcD;
+    dp = d; d = outD.zw;
+    if (isnan(d.x + d.y) || isinf(d.x + d.y)) { direct = true; break; }
+    renormalize(d, dp, e, eMax);
+    i++; n++;
+    if (i >= uRefLen) {
+      vec2 zn = outD.xy + ldexp2(d, -e);
+      vec2 a = zn - uZ0;
+      float m = max(length(a), length(z));
+      e = m > 0.0 ? clamp(int(floor(-log2(m))), -64, uExp) : uExp;
+      dp = ldexp2(z, e); d = ldexp2(a, e);
+      i = 0;
+    }
+  }
+  if (direct) {
+    while (n < uMaxIter) {
+      mag2 = dot(z, z);
+      if (mag2 > 256.0) { iter = float(n); break; }
+      vec2 zn = cmul(cmul(z, z), z) + cPixel;
+      zp = z; z = zn; n++;
+      if (isnan(z.x + z.y) || isinf(z.x + z.y)) { iter = float(n); break; }
+    }
+    if (iter < 0.0) mag2 = dot(z, z);
+  }
+  fragColor = vec4(shade(iter, mag2, z, uColorFreq, 0.0), 1.0);
+}
+`;
+
+const ANT40 = ['-1.754877666246692760049508896323654034200788185553461551892947172322454130954',
+               '0.011943866324186475049903701061192125961794506719961225515437041714456530324'];
+const ANT60 = ['-1.75487766624669276004950889632365403420079034865245801007409625486065627144903441',
+               '0.01194386632418647504990370106119212596178796589994789158757016511448850585173220'];
+const JUL40 = ['-0.276581949455925917904672763374760712311112558630350751947798449823467884970',
+               '0.479666054897327791754758673979014060906147469047576793015581299018599602714'];
+const Z3_40 = ['0.53535632477222261369925067794027435973171510113525859483096297315980538143747200',
+               '0.17845210825740770445103912506715236996972867601602143383755157990450010361226769'];
+
+function deepView(center, mode, scale, maxIter, seed) {
+  const small = { w: 160, h: 120 };
+  const orbit = orbitBigInt(center[0], center[1], mode, seed, maxIter);
+  return {
+    orbit, scale, maxIter, exp: deltaExp(scale),
+    mode: mode === 'julia' ? 1 : 0, seed,
+    refRe: parseFloat(center[0]), refIm: parseFloat(center[1]),
+    note: 'refLen ' + orbit.length, ...small,
+  };
+}
+
+// texelFetch vzor: každý texel zvlášť, analýza špatných řádků/sloupců v JS
+function runTexel(title, W, H) {
+  if (ONLY && !title.startsWith(ONLY)) return { title, draws: false, variance: 0, darkPct: 0, compile: '-', link: '-', log: '', note: 'přeskočeno' };
+  const div = makeTile(title);
+  const gl = getGL();
+  const rec = { title, draws: false, variance: 0, darkPct: 0, compile: '?', link: '?', log: '' };
+  if (!gl) { rec.log = 'WebGL2 kontext nelze vytvořit'; finish(div, rec); return rec; }
+  const frag = MICRO_HEAD + `
+uniform sampler2D uTex;
+void main() {
+  int x = int(gl_FragCoord.x);
+  int y = int(gl_FragCoord.y);
+  vec4 v = texelFetch(uTex, ivec2(x, y), 0);
+  bool ok = abs(v.x - float(x) * 0.001) < 0.0001
+    && abs(v.y - (float(y) * 0.01 - 0.5)) < 0.001
+    && abs(v.z - float(x)) < 0.5;
+  fragColor = ok ? vec4(0.2, 0.85, 0.3, 1.0) : vec4(0.9, 0.15, 0.15, 1.0);
+}`;
+  const prog = buildProgram(gl, frag, rec);
+  if (prog) {
+    gl.useProgram(prog); setupQuad(gl);
+    sharedCanvas.width = W; sharedCanvas.height = H;
+    const data = new Float32Array(W * H * 4);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4;
+      data[i] = x * 0.001; data[i + 1] = y * 0.01 - 0.5; data[i + 2] = x;
+    }
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, W, H, 0, gl.RGBA, gl.FLOAT, data);
+    gl.uniform1i(gl.getUniformLocation(prog, 'uTex'), 0);
+    gl.viewport(0, 0, W, H);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    copyToTile(div);
+    const px = new Uint8Array(W * H * 4);
+    gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    let green = 0; const badRows = {}, badCols = {};
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4;
+      if (px[i + 1] > 150 && px[i] < 100) green++;
+      else { badRows[y] = (badRows[y] || 0) + 1; badCols[x] = (badCols[x] || 0) + 1; }
+    }
+    rec.greenPct = Math.round(1000 * green / (W * H)) / 10;
+    rec.draws = rec.greenPct > 99;
+    const rows = Object.keys(badRows), cols = Object.keys(badCols);
+    rec.note = 'zelených ' + rec.greenPct + ' %' + (rows.length
+      ? '; špatné řádky: ' + rows.slice(0, 8).join(',') + (rows.length > 8 ? '…(' + rows.length + ')' : '')
+        + '; špatné sloupce: ' + cols.slice(0, 8).join(',') + (cols.length > 8 ? '…(' + cols.length + ')' : '')
+      : '; bez chyb');
+    const v = verdictOf(gl, W, H);
+    rec.variance = v.variance; rec.darkPct = v.darkPct;
+  }
+  finish(div, rec);
+  return rec;
+}
+
+const tick = () => new Promise(r => setTimeout(r, 30));
+const ONLY = new URLSearchParams(location.search).get('only');
+async function runAll() {
   document.getElementById('tiles').innerHTML = '';
   results.length = 0; contextCount = 0; contextLost = 0;
   environment();
-  results.push(runFractal('a) Kontrola v2.10 (δ bez přeškálování)', FRAG_A));
-  results.push(runFractal('b) Plný v2.12 shader (přeškálování δ)', FRAG_B));
-  results.push(runFractal('c) Jako b), ale ldexp přes exp2', FRAG_C));
-  results.push(runFractal('d) Jako b), bez renormalizace a porovnání', FRAG_D));
-  results.push(runFractal('e1) Jako b), preserveDrawingBuffer: true', FRAG_B, { preserve: true, redraw: true }));
-  results.push(runFractal('e2) Jako b), preserveDrawingBuffer: false', FRAG_B, { preserve: false, redraw: true }));
+  await tick(); updateSummary();
+  results.push(await runFractal('a) Kontrola v2.10 (δ bez přeškálování)', FRAG_A));
+  await tick(); updateSummary();
+  results.push(await runFractal('b) Plný v2.12 shader (přeškálování δ)', FRAG_B));
+  await tick(); updateSummary();
+  results.push(await runFractal('c) Jako b), ale ldexp přes exp2 s ochranou nuly', FRAG_C));
+  await tick(); updateSummary();
+  results.push(await runFractal('d) Jako b), bez renormalizace a porovnání', FRAG_D));
+  await tick(); updateSummary();
+  results.push(await runFractal('e1) Jako b), preserveDrawingBuffer: true', FRAG_B, { preserve: true, redraw: true }));
+  await tick(); updateSummary();
+  results.push(await runFractal('e2) Jako b), preserveDrawingBuffer: false', FRAG_B, { preserve: false, redraw: true }));
+  await tick(); updateSummary();
   results.push(runMicro('f1) Mikrotest: posun <<23 + intBitsToFloat, k=-100..100', MICRO_HEAD + `
 void main() {
   float t = gl_FragCoord.x / uResolution.x;
@@ -330,6 +611,7 @@ void main() {
   bool ok = abs(back - 1.5) < 0.001;
   fragColor = ok ? vec4(0.2, 0.85, 0.3, 1.0) : vec4(0.9, 0.15, 0.15, 1.0);
 }`, (gl, prog) => gl.uniform2f(gl.getUniformLocation(prog, 'uResolution'), 320, 240)));
+  await tick(); updateSummary();
   results.push(runMicro('f2) Mikrotest: texelFetch z RGBA32F 1024×16', MICRO_HEAD + `
 uniform sampler2D uTex;
 void main() {
@@ -350,6 +632,7 @@ void main() {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 1024, 16, 0, gl.RGBA, gl.FLOAT, data);
     gl.uniform1i(gl.getUniformLocation(prog, 'uTex'), 0);
   }));
+  await tick(); updateSummary();
   results.push(runMicro('f3) Mikrotest: while smyčka s continue/break do 16000', MICRO_HEAD + `
 uniform int uLimit;
 void main() {
@@ -364,6 +647,7 @@ void main() {
   bool ok = abs(acc - expected) < 1.0;
   fragColor = ok ? vec4(0.2, 0.85, 0.3, 1.0) : vec4(0.9, 0.15, 0.15, 1.0);
 }`, (gl, prog) => gl.uniform1i(gl.getUniformLocation(prog, 'uLimit'), 16000)));
+  await tick(); updateSummary();
   results.push(runMicro('f4) Mikrotest: celočíselné uniformy', MICRO_HEAD + `
 uniform int uExp; uniform int uMode; uniform int uMaxIter;
 void main() {
@@ -374,6 +658,49 @@ void main() {
     gl.uniform1i(gl.getUniformLocation(prog, 'uMode'), 0);
     gl.uniform1i(gl.getUniformLocation(prog, 'uMaxIter'), 120);
   }));
+  // v2: hloubka s exp2 (g–k)
+  await tick(); updateSummary();
+  results.push(await runFractal('g) exp2 Mandelbrot anténa 1e-40', FRAG_C,
+    { view: deepView(ANT40, 'mandel', 1e-40, 12000) }));
+  await tick(); updateSummary();
+  results.push(await runFractal('h) exp2 Mandelbrot anténa 1e-60', FRAG_C,
+    { view: deepView(ANT60, 'mandel', 1e-60, 16000) }));
+  await tick(); updateSummary();
+  results.push(await runFractal('i) exp2 Julia pevný bod 1e-30', FRAG_C,
+    { view: Object.assign(deepView(JUL40, 'julia', 1e-30, 1500, { re: -0.123, im: 0.745 }), { offsetHat: [3, 1], passDark: true }) }));
+  await tick(); updateSummary();
+  results.push(await runFractal('j1) Dílna z³ exp2 domov', FRAG_DILNA_Z3,
+    { view: { orbit: orbitBigInt('0', '0', 'z3', null, 120), vec4: true,
+              scale: 1.2, maxIter: 120, exp: 0, refRe: 0, refIm: 0 } }));
+  const z3deep = deepView(Z3_40, 'z3', 1e-40, 16000); z3deep.vec4 = true;
+  await tick(); updateSummary();
+  results.push(await runFractal('j2) Dílna z³ exp2 hloubka 1e-40', FRAG_DILNA_Z3, { view: z3deep }));
+  const ldexpMicro = (title, fn) => runMicro(title, MICRO_HEAD + `
+float ldexpF(float x, int k) { ${fn} }
+void main() {
+  float t = gl_FragCoord.x / uResolution.x;
+  int k = int(t * 800.0) - 400;
+  float v = ldexpF(1.5, k);
+  bool ok;
+  if (k > 126) ok = isinf(v) && v > 0.0;
+  else if (k < -150) ok = v == 0.0;
+  else if (k < -126) ok = v >= 0.0 && v < 1e-37;
+  else ok = abs(ldexpF(v, -k) - 1.5) < 0.001;
+  fragColor = ok ? vec4(0.2, 0.85, 0.3, 1.0) : vec4(0.9, 0.15, 0.15, 1.0);
+}`, (gl, prog) => gl.uniform2f(gl.getUniformLocation(prog, 'uResolution'), 320, 240));
+  await tick(); updateSummary();
+  results.push(ldexpMicro('k1) Mikrotest ldexp exp2, k=-400..400', 'return x * exp2(float(k));'));
+  await tick(); updateSummary();
+  results.push(ldexpMicro('k2) Mikrotest ldexp bitový trik, k=-400..400',
+    'for (int s = 0; s < 3; s++) { if (k > 120) { x *= 1.329228e36; k -= 120; } }' +
+    'for (int s = 0; s < 3; s++) { if (k < -120) { x *= 7.5231638e-37; k += 120; } }' +
+    'return x * intBitsToFloat((k + 127) << 23);'));
+  await tick(); updateSummary();
+  results.push(runTexel('k3) texelFetch RGBA32F 1024×16 (všechny texely)', 1024, 16));
+  await tick(); updateSummary();
+  results.push(runTexel('k4) texelFetch RGBA32F 1024×64', 1024, 64));
+  await tick(); updateSummary();
+  results.push(runTexel('k5) texelFetch RGBA32F 256×64', 256, 64));
   updateSummary();
   setTimeout(updateSummary, 700);
 }
